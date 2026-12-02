@@ -1,10 +1,10 @@
 {
   "name": "torpedo-x-strike",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "productName": "Torpedo x Strike",
   "description": "Torpedo x Strike. Демонстрационные кредиты, без реальных денег и без выплат.",
-  "author": "Михаил Хонинев <mkhoninev@mail.ru>",
+  "author": "MicKhon",
   "main": "main.js",
   "devDependencies": {
     "electron": "33.4.11",
@@ -15,7 +15,7 @@
   "scripts": {
     "stage": "node stage.js",
     "start": "node stage.js && electron .",
-    "dist": "node stage.js && electron-builder --win dir --x64 && node stamp.js && electron-builder --prepackaged dist/win-unpacked --win portable --x64"
+    "dist": "node stage.js && electron-builder --win dir --x64 --publish never && node stamp.js && electron-builder --prepackaged dist/win-unpacked --win portable --x64 --publish never"
   },
   "build": {
     "appId": "com.local.torpedobay",
@@ -42,11 +42,10 @@
         }
       ],
       "icon": "icon.ico",
-      "signAndEditExecutable": false,
-      "artifactName": "Torpedo x Strike.exe"
+      "signAndEditExecutable": false
     },
     "portable": {
-      "artifactName": "Torpedo x Strike.exe"
+      "artifactName": "Torpedo-x-Strike-${version}-Windows-${arch}.exe"
     }
   }
 }

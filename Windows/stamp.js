@@ -1,4 +1,5 @@
 const fs = require("fs")
+const { author, version } = require("./package.json")
 const path = require("path")
 const { NtExecutable, NtExecutableResource, Data, Resource } = require("resedit")
 
@@ -18,17 +19,18 @@ Resource.IconGroupEntry.replaceIconsForResource(
 
 const info = Resource.VersionInfo.fromEntries(res.entries)[0]
 const lang = { lang: 1033, codepage: 1200 }
-info.setFileVersion(2, 2, 0, 0, 1033)
-info.setProductVersion(2, 2, 0, 0, 1033)
+const [major, minor, patch] = version.split(".").map(Number)
+info.setFileVersion(major, minor, patch, 0, lang.lang)
+info.setProductVersion(major, minor, patch, 0, lang.lang)
 info.setStringValues(lang, {
-  CompanyName: "Михаил Хонинев",
+  CompanyName: author,
   FileDescription: "Torpedo x Strike",
-  FileVersion: "2.2.0",
+  FileVersion: version,
   InternalName: "Torpedo x Strike",
   LegalCopyright: "Демо на виртуальные кредиты",
   OriginalFilename: "Torpedo x Strike.exe",
   ProductName: "Torpedo x Strike",
-  ProductVersion: "2.2.0",
+  ProductVersion: version,
 })
 info.outputToResourceEntries(res.entries)
 res.outputResource(exe)

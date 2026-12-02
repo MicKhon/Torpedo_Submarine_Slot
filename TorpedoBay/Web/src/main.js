@@ -3,6 +3,7 @@ import {
 } from "pixi.js"
 import gsap from "gsap"
 import { MAX_ROWS, PAYING, PAYS, TITLES, createEngine, displayedWays, freshTubes } from "./engine.js"
+import { BONUS_PRICE as BUY, BONUS_SPINS, createSession } from "./session.js"
 import { createAudio } from "./audio.js"
 import * as art from "./art.js"
 
@@ -20,9 +21,6 @@ const HOUSING_PAD_X = 15
 const HOUSING_W = REEL_BLOCK_W + HOUSING_PAD_X * 2
 const HOUSING_X = REELS_LEFT - HOUSING_PAD_X
 const HOUSING_H = REEL_MAX_H + 72
-const BUY = { hunter: 90, pack: 150 }
-const BETS = [1, 2, 5, 10, 20, 40, 50, 100]
-const MAX_MULTIPLE = 36000
 const FONT = "DIN Condensed, DIN Alternate, Impact, Arial Narrow, sans-serif"
 const SERIF = "Copperplate, Big Caslon, serif"
 const INK = 0xf1e6cc
@@ -94,10 +92,13 @@ const state = {
   multiplier: 1,
   heights: null,
 }
-if (!BETS.includes(state.bet)) state.bet = 10
-if (!Number.isFinite(state.balance)) state.balance = 10000
-
 const engine = createEngine()
+const gameSession = createSession(engine, state, (snapshot) => {
+  try {
+    localStorage.setItem("ub.balance", String(snapshot.balance))
+    localStorage.setItem("ub.bet", String(snapshot.bet))
+  } catch { /* storage can be unavailable */ }
+})
 const audio = createAudio(state)
 state.grid = engine.attract("base")
 
@@ -118,8 +119,6 @@ let overlaySkip = null
 
 function save() {
   try {
-    localStorage.setItem("ub.balance", String(state.balance))
-    localStorage.setItem("ub.bet", String(state.bet))
     localStorage.setItem("ub.music", state.music ? "1" : "0")
     localStorage.setItem("ub.sfx", state.sfx ? "1" : "0")
     localStorage.setItem("ub.voice", state.voice ? "1" : "0")
@@ -1373,7 +1372,7 @@ function refreshHud() {
   ui.buyPack.alpha = canBuy && state.balance >= state.bet * BUY.pack ? 1 : 0.45
   ui.auto.caption.text = state.autoplay > 0 ? `STOP ${state.autoplay}` : "AUTO"
   ui.turbo.caption.tint = state.turbo ? 0xffe27a : 0x8f8a7a
-  ui.fire.label.text = state.busy ? "STOP" : state.freeSpins > 0 ? String(state.freeSpins) : "FEUER"
+  ui.fire.label.text = state.busy ? "STOP" : state.freeSpins > 0 ? String(state.freeSpins) : state.balance === 0 ? "NACHSCHUB" : "FEUER"
   drawTubes(state.tubes)
   updateWays(state.grid)
 }
@@ -1562,7 +1561,6 @@ async function presentScored(event) {
   state.balance += event.paid
   state.spinWin += event.paid
   state.roundWin += event.paid
-  save()
   countWin(state.spinWin)
   ui.balance.text = money(state.balance)
   ui.winPop.text = money(event.paid)
@@ -2340,14 +2338,51 @@ function confirmBuy(mode, cost) {
   })
 }
 
-function stepBet(direction) {
-  if (state.busy || state.freeSpins || state.mode !== "base") return
-  const index = BETS.indexOf(state.bet) + direction
-  if (!BETS[index]) return
-  state.bet = BETS[index]
-  save()
+function applySessionSnapshot(snapshot) {
+  const changedMode = state.mode !== snapshot.mode
+  Object.assign(state, {
+    balance: snapshot.balance, bet: snapshot.bet, mode: snapshot.mode, roundBet: snapshot.bet,
+    roundWin: snapshot.win, spinWin: snapshot.spinWin, freeSpins: snapshot.remaining,
+    sticky: snapshot.sticky, tubes: snapshot.tubes, heights: snapshot.heights,
+  })
+  if (changedMode) {
+    const open = snapshot.mode === "pack"
+    ui.launcherOpen = open
+    ui.launcher.visible = open
+    ui.launcher.y = open ? 0 : -BAY_TRAVEL
+    ui.launcher.mask = null
+    ui.bayMask.visible = false
+    ui.hatches.visible = false
+    ui.seam.alpha = 0
+    if (!open) setBayArmed(false)
+    setBackground(snapshot.mode)
+    showGrid(engine.attract(snapshot.mode))
+    setGauge(snapshot.sticky, true)
+  }
   refreshHud()
-  gsap.fromTo(ui.bet.scale, { x: 1.3, y: 1.3 }, { x: 1, y: 1, duration: 0.3, ease: "back.out(3)" })
+}
+
+async function syncSession() {
+  if (state.busy) return
+  try {
+    const snapshot = await gameSession.read()
+    if (!state.busy) applySessionSnapshot(snapshot)
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+async function stepBet(direction) {
+  if (state.busy || state.mode !== "base") return
+  try {
+    const result = await gameSession.stepBet(direction)
+    await syncSession()
+    if (result.changed) {
+      gsap.fromTo(ui.bet.scale, { x: 1.3, y: 1.3 }, { x: 1, y: 1, duration: 0.3, ease: "back.out(3)" })
+    }
+  } catch (error) {
+    console.error(error)
+  }
 }
 
 function toggleAuto() {
@@ -2387,11 +2422,22 @@ async function onSpin() {
   refreshHud()
   gsap.to(ui.fire.ring, { rotation: ui.fire.ring.rotation + Math.PI * 2, duration: 0.8, ease: "power2.out" })
   try {
-    await session(null)
+    if (state.mode === "base" && state.balance === 0) {
+      const refill = await gameSession.refill()
+      if (refill.changed) {
+        bark("cheat")
+        state.autoplay = 0
+        return
+      }
+    }
+    await session()
+  } catch (error) {
+    console.error(error)
   } finally {
     state.busy = false
     state.skip = false
     setSpeed()
+    await syncSession()
     refreshHud()
   }
 }
@@ -2399,32 +2445,38 @@ async function onSpin() {
 async function buy(mode) {
   audio.unlock()
   if (state.busy || state.mode !== "base" || state.freeSpins) return
-  const cost = state.bet * BUY[mode]
+  const bet = state.bet
+  const cost = bet * BUY[mode]
   if (state.balance < cost) {
     bark("broke", { voice: 1 })
     return
   }
   state.busy = true
   refreshHud()
-  const ok = await confirmBuy(mode, cost)
-  if (!ok) {
-    state.busy = false
-    refreshHud()
-    return
-  }
   try {
-    await session(mode)
+    if (!await confirmBuy(mode, cost)) return
+    const result = await gameSession.buy(mode, bet)
+    if (!result.changed) return
+    state.balance = result.after.balance
+    state.roundBet = bet
+    state.roundWin = 0
+    state.spinWin = 0
+    await enterFeature(mode, 0)
+    await session(false)
+  } catch (error) {
+    console.error(error)
   } finally {
     state.busy = false
     state.skip = false
     setSpeed()
+    await syncSession()
     refreshHud()
   }
 }
 
 async function enterFeature(mode, sticky) {
   state.mode = mode
-  state.freeSpins = 8
+  state.freeSpins = BONUS_SPINS
   state.sticky = sticky
   state.tubes = freshTubes()
   state.heights = null
@@ -2433,68 +2485,52 @@ async function enterFeature(mode, sticky) {
   refreshHud()
 }
 
-async function session(buying) {
-  if (buying) {
-    const cost = state.bet * BUY[buying]
-    state.balance -= cost
-    state.roundBet = state.bet
-    state.roundWin = 0
-    state.spinWin = 0
-    save()
-    refreshHud()
-    await enterFeature(buying, 0)
-  }
+async function session(allowFirstPaid = true) {
   let first = true
   while (true) {
-    if (state.mode !== "base" && state.freeSpins > 0) {
-      state.freeSpins -= 1
-    } else {
-      if (!first && state.autoplay <= 0) break
-      if (state.balance < state.bet) {
+    const allowPaid = (first && allowFirstPaid) || state.autoplay > 0
+    const expected = first ? { mode: state.mode, bet: state.bet } : undefined
+    const { before, after, outcome } = await gameSession.spin(allowPaid, expected)
+    if (!outcome) {
+      if (allowPaid && before.mode === "base" && before.balance < before.bet) {
         bark("broke", { voice: 1 })
         state.autoplay = 0
-        break
       }
-      state.balance -= state.bet
-      state.roundBet = state.bet
+      break
+    }
+
+    applySessionSnapshot(before)
+    if (before.mode === "base") {
+      state.balance -= before.bet
       state.roundWin = 0
-      state.sticky = 0
-      state.tubes = freshTubes()
       if (state.autoplay > 0 && !first) state.autoplay -= 1
-      save()
       setGauge(1, true)
+    } else {
+      state.freeSpins -= 1
     }
     first = false
     state.spinWin = 0
     ui.win.text = "0"
     refreshHud()
-    const outcome = engine.spin({
-      mode: state.mode,
-      bet: state.roundBet || state.bet,
-      sticky: state.sticky,
-      tubes: state.tubes,
-      roundWin: state.roundWin,
-      heights: state.heights,
-      maxWin: (state.roundBet || state.bet) * MAX_MULTIPLE,
-    })
     await present(outcome)
     state.skip = false
     setSpeed()
+
     if (outcome.capped) {
       state.freeSpins = 0
-      if (state.mode !== "base") await finishFeature()
+      if (before.mode !== "base") await finishFeature()
       break
     }
-    if (outcome.triggered && state.mode === "base") {
+    if (outcome.triggered) {
       await enterFeature(outcome.triggered, outcome.sticky)
       continue
     }
-    if (state.mode !== "base") {
+    if (before.mode !== "base") {
       state.sticky = outcome.sticky
       state.tubes = outcome.tubes
       state.heights = outcome.heights
+      state.freeSpins = after.remaining
       if (outcome.extraSpins) {
-        state.freeSpins += outcome.extraSpins
         bark(`+${outcome.extraSpins} FREISPIELE!`, { voice: 1 })
         audio.sfx.sonar(4)
         gsap.fromTo(ui.infoValue.scale, { x: 2, y: 2 }, { x: 1, y: 1, duration: 0.5, ease: "back.out(3)" })
@@ -2515,9 +2551,7 @@ async function session(buying) {
     }
     break
   }
-  refreshHud()
 }
-
 async function finishFeature() {
   if (state.mode === "base") return
   await bonusOutro()
@@ -2575,17 +2609,15 @@ window.slot = {
     setSpeed()
     refreshHud()
   },
-  applyCheat(raw) {
+  async applyCheat(raw) {
     const parts = raw.trim().toUpperCase().replace(/-/g, " ").split(/\s+/)
     if (parts[0] !== "KRAKEN") {
       audio.say("Nein!")
       return "Code abgelehnt. Nein."
     }
-    const grant = parts[1] ? Math.min(Number(parts[1]) || 0, 5000000) : 50000
-    if (!grant) return "Code abgelehnt. Nein."
-    state.balance += grant
-    save()
-    refreshHud()
+    const grant = parts[1] ? Math.min(Math.trunc(Number(parts[1]) || 0), 5000000) : 50000
+    if (!grant || !(await gameSession.grant(grant)).changed) return "Code abgelehnt. Nein."
+    await syncSession()
     bark("cheat", { voice: 1 })
     crewSay("officer", "Jawohl! Nachschub an Bord.")
     audio.sfx.win(3)
@@ -2639,8 +2671,8 @@ async function boot() {
   buildWorld()
   fit()
   showGrid(state.grid)
-  refreshHud()
-  setGauge(1, true)
+  applySessionSnapshot(await gameSession.read())
+  gameSession.listen(syncSession)
 
   window.addEventListener("keydown", (event) => {
     if (event.code === "Escape" && sheetOpen()) {

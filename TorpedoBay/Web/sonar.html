@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+  <title>Torpedo x Strike – Sonar</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --shell: #09131a;
+      --panel: #101e26;
+      --edge: #2b424a;
+      --text: #edf6ef;
+      --muted: #9cbbb9;
+      --signal: #85e5b6;
+      --gold: #ffcd86;
+      font: 13px -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--shell); color: var(--text); }
+    main { display: grid; gap: 10px; padding: 15px 16px 12px; }
+    header { display: flex; align-items: center; justify-content: space-between; }
+    h1 { margin: 2px 0 0; font-size: 26px; line-height: 1; letter-spacing: .12em; }
+    .brand { color: var(--muted); font-size: 11px; }
+    .status-lights { display: flex; gap: 6px; }
+    .light { height: 7px; width: 7px; border-radius: 50%; border: 1px solid #54746e; }
+    .light.active { background: var(--signal); border-color: var(--signal); box-shadow: 0 0 9px #85e5b680; }
+    .scope {
+      display: grid;
+      grid-template-rows: 168px 28px;
+      overflow: hidden;
+      border: 1px solid var(--edge);
+      border-radius: 13px;
+      background: #0b1a1f;
+    }
+    .screen { position: relative; isolation: isolate; overflow: hidden; }
+    .screen::before, .screen::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background:
+        linear-gradient(90deg, transparent 49.7%, #4bba9d30 50%, transparent 50.3%),
+        linear-gradient(0deg, transparent 49.7%, #4bba9d30 50%, transparent 50.3%),
+        repeating-radial-gradient(circle, transparent 0 24px, #4bba9d26 25px 26px),
+        radial-gradient(ellipse, #16352f, #0a171d 75%);
+    }
+    .screen::after {
+      inset: -95px -24px;
+      opacity: 0;
+      background: conic-gradient(from 180deg, transparent 0deg 301deg, #72f2b000 301deg, #72f2b050 359deg, #a8fbd8 360deg);
+    }
+    .screen.sweeping::after { animation: sweep .55s linear infinite; opacity: 1; }
+    @keyframes sweep { to { transform: rotate(360deg); } }
+    .reels { display: flex; align-items: center; justify-content: center; gap: 5px; height: 100%; padding: 7px 16px; }
+    .reel { display: grid; grid-auto-rows: minmax(0, 1fr); gap: 3px; width: 36px; height: var(--reel-height); }
+    .cell {
+      display: grid;
+      place-items: center;
+      border: 1px solid #4a716581;
+      border-radius: 5px;
+      background: #0b211de8;
+      color: #c3decc;
+      font: 600 12px ui-monospace, Menlo, monospace;
+    }
+    .cell.crew { color: #f5dfb0; }
+    .cell.special { color: var(--signal); border-color: #69a68d; }
+    .cell.hit { color: #20190b; background: var(--gold); border-color: var(--gold); }
+    .screen.sweeping .reels { opacity: .42; }
+    .screen[data-mode="hunter"] .cell.special { color: #b1dffa; border-color: #80c6e0; }
+    .screen[data-mode="pack"] .cell.special { color: var(--gold); border-color: #bc9156; }
+    .effect {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      background: #07181dee;
+      pointer-events: none;
+    }
+    .effect .periscope, .effect .tubes, .effect .run { display: none; }
+    .effect[data-scene^="scope"] .periscope {
+      display: block;
+      position: relative;
+      width: 116px;
+      aspect-ratio: 1;
+      border: 2px solid #a0dceb;
+      border-radius: 50%;
+      background:
+        linear-gradient(90deg, transparent 49%, #a0dceb 49% 51%, transparent 51%),
+        linear-gradient(0deg, transparent 49%, #a0dceb 49% 51%, transparent 51%),
+        linear-gradient(#28434c 49%, #102a34 51%);
+      box-shadow: 0 0 0 9px #46778442, 0 0 32px #a0dceb40;
+      animation: reveal-scope .7s cubic-bezier(.22,.74,.32,1) both;
+    }
+    .periscope::after {
+      content: "";
+      position: absolute;
+      inset: 22%;
+      border: 1px dashed #a0dceb;
+      border-radius: 50%;
+    }
+    .effect[data-scene="scope-hit"] .periscope { border-color: var(--gold); box-shadow: 0 0 24px #ffcd8680; }
+    .effect[data-scene="scope-miss"] .periscope::after { transform: translateX(27px); }
+    @keyframes reveal-scope {
+      from { transform: translateY(105px) scale(.46); opacity: .24; }
+      to { transform: none; opacity: 1; }
+    }
+    .effect[data-scene="arm"] .tubes { display: flex; gap: 9px; }
+    .tubes i {
+      width: 39px;
+      height: 39px;
+      border: 2px solid var(--gold);
+      border-radius: 8px;
+      background: repeating-linear-gradient(120deg, #894f2d 0 3px, #322a29 3px 7px);
+      animation: ready-tube .46s ease both;
+      animation-delay: calc(var(--index) * 110ms);
+    }
+    @keyframes ready-tube {
+      from { transform: translateY(10px); opacity: .2; }
+      to { transform: none; opacity: 1; box-shadow: 0 0 14px #ffcd8670; }
+    }
+    .effect[data-scene="launch"] .run {
+      display: block;
+      position: absolute;
+      inset: 0;
+      background: repeating-radial-gradient(circle at 82% 50%, transparent 0 23px, #b48f5040 24px 25px);
+    }
+    .run::before, .run::after {
+      content: "";
+      position: absolute;
+      top: calc(50% - 6px);
+    }
+    .run::before {
+      left: calc(82% - 6px);
+      width: 12px;
+      height: 12px;
+      border: 1px solid var(--gold);
+      border-radius: 50%;
+      animation: impact .43s ease-out .45s both;
+    }
+    .run::after {
+      left: 22%;
+      width: 60%;
+      height: 12px;
+      transform-origin: left;
+      background: linear-gradient(90deg, #efad5500 0%, #ffc66c 85%, #fff7d7 100%);
+      clip-path: polygon(0 43%, 86% 32%, 86% 15%, 94% 15%, 100% 50%, 94% 85%, 86% 85%, 86% 68%, 0 57%);
+      animation: torpedo .52s cubic-bezier(.32,.03,.51,.89) both;
+    }
+    @keyframes impact {
+      from { opacity: 1; transform: scale(.7); }
+      to { opacity: 0; transform: scale(8); }
+    }
+    @keyframes torpedo {
+      from { transform: scaleX(.06); opacity: .35; }
+      85% { transform: scaleX(1); opacity: 1; }
+      to { opacity: 0; }
+    }
+    .signal {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding: 0 10px;
+      background: #102721;
+      color: var(--signal);
+      font: 600 10px ui-monospace, Menlo, monospace;
+      letter-spacing: .035em;
+    }
+    #multiplier { color: var(--gold); flex-shrink: 0; }
+    .readouts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+    .readouts > div {
+      display: grid;
+      gap: 1px;
+      padding: 7px 10px;
+      border: 1px solid var(--edge);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    dt { color: var(--muted); font-size: 11px; }
+    dd { margin: 0; font: 600 18px ui-monospace, Menlo, monospace; }
+    #win { color: var(--gold); }
+    .betline { display: flex; align-items: center; justify-content: space-between; min-height: 26px; color: var(--muted); }
+    .betline label { display: flex; align-items: center; gap: 8px; }
+    select, button { border-radius: 7px; font: inherit; }
+    select { min-width: 58px; padding: 2px 5px; border: 1px solid var(--edge); }
+    button { cursor: pointer; }
+    button:focus-visible, select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    #bonus {
+      padding: 3px 10px;
+      border: 1px solid #766346;
+      background: #312b22;
+      color: var(--gold);
+      font-size: 12px;
+    }
+    #bonus:hover:enabled { background: #4a3926; }
+    #bonus:disabled { opacity: .5; cursor: default; }
+    dialog {
+      width: min(290px, calc(100% - 32px));
+      padding: 15px;
+      border: 1px solid var(--edge);
+      border-radius: 12px;
+      background: var(--panel);
+      color: var(--text);
+    }
+    dialog::backdrop { background: #051015ba; }
+    dialog h2 { margin: 0 0 3px; font-size: 17px; }
+    dialog p { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+    dialog button { padding: 7px 9px; border: 1px solid var(--edge); background: var(--shell); color: var(--text); }
+    dialog button:hover:enabled { border-color: var(--gold); }
+    dialog button:disabled { opacity: .5; cursor: default; }
+    .bonus-choice {
+      display: flex;
+      width: 100%;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      gap: 8px;
+      text-align: left;
+    }
+    .bonus-cost { color: var(--gold); font-size: 11px; text-align: right; }
+    #cancel-bonus { margin-top: 4px; }
+    #spin {
+      height: 38px;
+      border: 1px solid #9cf0c7;
+      background: var(--signal);
+      color: #06231a;
+      font-size: 13px;
+      font-weight: 750;
+    }
+    #spin:hover:enabled { background: #b0f7d4; }
+    #spin[aria-disabled="true"] { color: #a2c5ba; border-color: var(--edge); background: #18352c; cursor: default; }
+    footer { display: flex; align-items: center; justify-content: space-between; padding-top: 1px; }
+    footer button {
+      padding: 4px 6px;
+      margin: 0 -4px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    footer button:hover { color: var(--text); background: #263940; }
+    [hidden] { display: none !important; }
+    @media (prefers-reduced-motion: reduce) {
+      .screen.sweeping::after, .effect *, .effect *::before, .effect *::after { animation: none !important; }
+    }
+  </style>
+  <script type="module" src="./sonar.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="brand">Torpedo x Strike</div>
+        <h1>SONAR</h1>
+      </div>
+      <div class="status-lights" id="lights" aria-hidden="true">
+        <span class="light"></span><span class="light"></span><span class="light"></span><span class="light"></span>
+      </div>
+    </header>
+    <section class="scope" aria-label="Sonarbild">
+      <div class="screen" id="screen">
+        <div class="reels" id="reels" aria-hidden="true"></div>
+        <div class="effect" id="effect" aria-hidden="true" hidden>
+          <div class="periscope"></div>
+          <div class="tubes">
+            <i style="--index:0"></i><i style="--index:1"></i><i style="--index:2"></i><i style="--index:3"></i>
+          </div>
+          <div class="run"></div>
+        </div>
+      </div>
+      <div class="signal">
+        <span id="signal" role="status">SONAR WIRD GELADEN</span>
+        <span id="multiplier" aria-label="Multiplikator">×1</span>
+      </div>
+    </section>
+    <dl class="readouts">
+      <div><dt>Demo-Guthaben</dt><dd id="balance">–</dd></div>
+      <div><dt>Letzter Gewinn</dt><dd id="win">–</dd></div>
+    </dl>
+    <div class="betline">
+      <label for="bet">Einsatz <select id="bet" disabled></select></label>
+      <span id="mode"></span>
+      <button id="bonus" type="button" aria-haspopup="dialog" disabled>Bonus</button>
+    </div>
+    <button id="spin" type="button" aria-disabled="true">Impuls senden</button>
+    <footer>
+      <button id="open" type="button">Hauptfenster öffnen ↗</button>
+      <button id="quit" type="button">Beenden</button>
+    </footer>
+  </main>
+  <dialog id="bonus-menu" aria-labelledby="bonus-heading">
+    <h2 id="bonus-heading">Bonus starten</h2>
+    <p>8 Freispiele pro Bonus</p>
+    <button class="bonus-choice" id="buy-hunter" type="button">Leise Jagd <span class="bonus-cost"></span></button>
+    <button class="bonus-choice" id="buy-pack" type="button">Rudeltaktik <span class="bonus-cost"></span></button>
+    <form method="dialog">
+      <button id="cancel-bonus" autofocus>Abbrechen</button>
+    </form>
+  </dialog>
+</body>
+</html>

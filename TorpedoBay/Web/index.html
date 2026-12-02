@@ -99,8 +99,8 @@
     document.getElementById("sfx").onchange = (event) => window.slot.setSfx(event.target.checked)
     document.getElementById("voice").onchange = (event) => window.slot.setVoice(event.target.checked)
     document.getElementById("turbo").onchange = (event) => window.slot.setTurbo(event.target.checked)
-    document.getElementById("apply").onclick = () => {
-      document.getElementById("note").textContent = window.slot.applyCheat(document.getElementById("code").value)
+    document.getElementById("apply").onclick = async () => {
+      document.getElementById("note").textContent = await window.slot.applyCheat(document.getElementById("code").value)
       document.getElementById("code").value = ""
     }
     document.getElementById("code").addEventListener("keydown", (event) => {

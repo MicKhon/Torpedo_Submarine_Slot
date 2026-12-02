@@ -2,41 +2,110 @@ import AppKit
 import SwiftUI
 
 @main
-struct TorpedoBayApp: App {
-    @NSApplicationDelegateAdaptor(BayDelegate.self) private var delegate
-
-    var body: some Scene {
-        WindowGroup {
-            StageHost()
-                .frame(minWidth: 1100, minHeight: 700)
-                .preferredColorScheme(.dark)
-        }
-        .defaultSize(width: 1440, height: 860)
-        .commands {
-            CommandGroup(replacing: .appSettings) { }
+@MainActor
+enum TorpedoBayApp {
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = BayDelegate()
+        application.delegate = delegate
+        withExtendedLifetime(delegate) {
+            application.run()
         }
     }
 }
 
-final class BayDelegate: NSObject, NSApplicationDelegate {
+@MainActor
+final class BayDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let popover = NSPopover()
+    private var gameWindow: NSWindow?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        show()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: show)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: show)
+        configureMenu()
+        popover.behavior = .transient
+        popover.contentSize = SonarPanel.size
+
+        let button = statusItem.button
+        button?.image = NSImage(systemSymbolName: "scope", accessibilityDescription: "Torpedo x Strike – Sonar")
+        button?.toolTip = "Torpedo x Strike – Sonar"
+        button?.target = self
+        button?.action = #selector(toggleSonar)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        show()
-        return true
+        if gameWindow == nil {
+            showSonar()
+            if !popover.isShown { openGame() }
+        } else {
+            openGame()
+        }
+        return false
     }
 
-    private func show() {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        for window in NSApp.windows where window.canBecomeKey {
-            window.collectionBehavior.insert(.moveToActiveSpace)
-            window.setFrame(NSRect(x: 40, y: 80, width: 1280, height: 800), display: true)
-            window.makeKeyAndOrderFront(nil)
+    @objc private func toggleSonar() {
+        if popover.isShown {
+            popover.close()
+        } else {
+            showSonar()
         }
+    }
+
+    private func showSonar() {
+        guard let button = statusItem.button, button.window != nil else { return }
+        if popover.contentViewController == nil {
+            popover.contentViewController = SonarPanel(
+                openGame: { [weak self] in self?.openGame() },
+                quit: { NSApp.terminate(nil) }
+            )
+        }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    @objc private func openGame() {
+        popover.close()
+        if gameWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered, defer: false
+            )
+            window.title = "Torpedo x Strike"
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentMinSize = NSSize(width: 1100, height: 700)
+            window.contentView = NSHostingView(rootView: StageHost().preferredColorScheme(.dark))
+            window.collectionBehavior.insert(.moveToActiveSpace)
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            gameWindow = window
+        }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        gameWindow?.deminiaturize(nil)
+        gameWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        gameWindow = nil
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    private func configureMenu() {
+        let mainMenu = NSMenu()
+        let app = NSMenuItem()
+        let game = NSMenu(title: "Torpedo x Strike")
+        let open = game.addItem(withTitle: "Hauptfenster öffnen", action: #selector(openGame), keyEquivalent: "n")
+        open.target = self
+        game.addItem(.separator())
+        game.addItem(withTitle: "Torpedo x Strike beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.submenu = game
+        mainMenu.addItem(app)
+
+        let windowItem = NSMenuItem()
+        let window = NSMenu(title: "Fenster")
+        window.addItem(withTitle: "Fenster schließen", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = window
+        mainMenu.addItem(windowItem)
+        NSApp.mainMenu = mainMenu
     }
 }

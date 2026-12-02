@@ -20,11 +20,10 @@ struct StageHost: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-        let server = BayServer(root: Bundle.main.resourceURL)
         private var started = false
 
         func load(_ webView: WKWebView) {
-            guard !started, webView.window != nil, let server else { return }
+            guard !started, webView.window != nil, let server = BayServer.shared else { return }
             started = true
             let url = URL(string: "http://127.0.0.1:\(server.port)/index.html")!
             webView.load(URLRequest(url: url))
@@ -50,8 +49,10 @@ final class StageBox: NSView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
+        GameSessionBridge.shared.configure(configuration)
         webView = WKWebView(frame: frameRect, configuration: configuration)
         super.init(frame: frameRect)
+        GameSessionBridge.shared.register(webView)
         wantsLayer = true
         layer?.backgroundColor = NSColor(red: 0.05, green: 0.06, blue: 0.07, alpha: 1).cgColor
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -84,6 +85,8 @@ final class StageBox: NSView {
 }
 
 final class BayServer {
+    static let shared = BayServer(root: Bundle.main.resourceURL)
+
     let port: Int
     private let listenFD: Int32
     private let root: URL
@@ -136,6 +139,8 @@ final class BayServer {
             }
         }
         guard client >= 0 else { return }
+        var noSignal: Int32 = 1
+        setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         queue.async { self.serve(client) }
     }
 
